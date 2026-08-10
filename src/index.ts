@@ -176,13 +176,51 @@ export const useMiniapp = (options: GopayMiniappOptions = {}): GoPayMiniappResul
   const readyRef = useRef<boolean>(false)
 
   const { isLoading, error } = useJSAPILoader({
-      skipIfExists: () => typeof window.gpContainer !== 'undefined',
-      onLoad: () => {
-        if (!readyRef.current) {
-          readyRef.current = true
-          setIsReady(true)
-          onReady?.()
+      skipIfExists: () => {
+        // Container already available
+        if (typeof window.gpContainer !== 'undefined') {
+          return true
         }
+        
+        // Script already in DOM (externally loaded)
+        // useJSAPILoader will attach a load listener to properly wait for it
+        const existingScript = document.querySelector(`script[src="${GOPAY_SDK_URL}"]`)
+        return existingScript !== null
+      },
+      onLoad: () => {
+        // Script loaded, but verify that window.gpContainer is actually available
+        // Most SDKs initialize synchronously during script execution, but some may do so
+        // asynchronously. We poll until the container is available.
+        if (readyRef.current) return
+
+        const markReady = () => {
+          if (!readyRef.current) {
+            readyRef.current = true
+            setIsReady(true)
+            onReady?.()
+          }
+        }
+
+        // Check immediately - SDK likely initialized synchronously
+        if (typeof window.gpContainer !== 'undefined') {
+          markReady()
+          return
+        }
+
+        // Poll until gpContainer is available
+        // Use short interval to detect readiness quickly
+        const pollInterval = 10
+        const poll = () => {
+          if (typeof window.gpContainer !== 'undefined') {
+            markReady()
+            return
+          }
+
+          // Continue polling - SDK will eventually initialize
+          setTimeout(poll, pollInterval)
+        }
+
+        setTimeout(poll, pollInterval)
       },
       onError: (err: Event | string) => {
         onError?.(err)
